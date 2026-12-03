@@ -1,7 +1,17 @@
 import datetime
 from typing import List, Optional
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -52,6 +62,9 @@ class Meeting(Base):
     audio_path: Mapped[Optional[str]] = mapped_column(String(1024), nullable=True)
     transcript: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    key_points: Mapped[Optional[List[str]]] = mapped_column(JSON, nullable=True)
+    decisions: Mapped[Optional[List[str]]] = mapped_column(JSON, nullable=True)
+    processing_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
         String(50), default="ready", nullable=False, index=True
     )
@@ -93,6 +106,7 @@ class Task(Base):
     evidence_timestamp: Mapped[Optional[str]] = mapped_column(
         String(50), nullable=True
     )
+    deadline_suggestion: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     confidence: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
     needs_review: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False, index=True

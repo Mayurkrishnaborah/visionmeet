@@ -13,8 +13,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_current_user, get_db
-from app.llm import extract_tasks
+from app.llm import MeetingAnalysisError, extract_tasks
 from app.models import Meeting, Task, User
+from app.retries import provider_error_status
 from app.schemas import (
     MeetingCreate,
     MeetingDetailResponse,
@@ -27,6 +28,12 @@ from app.storage import delete_file_if_exists, save_uploaded_file
 from app.transcription import transcribe_audio
 
 router = APIRouter(prefix="/meetings", tags=["meetings"])
+
+
+def _task_deduplication_key(description: str, evidence_quote: Optional[str]) -> str:
+    quote = " ".join((evidence_quote or "").casefold().split())
+    task_description = " ".join(description.casefold().split())
+    return f"{quote}\x1f{task_description}" if quote else task_description
 
 
 def _to_meeting_response(meeting: Meeting, db: Session) -> MeetingResponse:
@@ -183,15 +190,33 @@ async def upload_meeting_audio(
             detail="Meeting not found",
         )
 
-    # Clean previous audio file if replaced
-    if meeting.audio_path:
-        delete_file_if_exists(meeting.audio_path)
+    previous_audio_path = meeting.audio_path
+    try:
+        stored_path = await save_uploaded_file(file, meeting_id=meeting_id)
+    except ValueError as exc:
+        detail = str(exc)
+        error_status = (
+            status.HTTP_413_CONTENT_TOO_LARGE
+            if "size limit" in detail
+            else status.HTTP_400_BAD_REQUEST
+        )
+        raise HTTPException(status_code=error_status, detail=detail) from exc
 
-    stored_path = await save_uploaded_file(file, meeting_id=meeting_id)
     meeting.audio_path = stored_path
+    meeting.transcript = None
+    meeting.summary = None
+    meeting.key_points = None
+    meeting.decisions = None
+    meeting.processing_error = None
     meeting.status = "audio_uploaded"
+    db.query(Task).filter(
+        Task.meeting_id == meeting.id,
+        Task.status == "extracted",
+    ).delete(synchronize_session=False)
     db.commit()
     db.refresh(meeting)
+    if previous_audio_path:
+        delete_file_if_exists(previous_audio_path)
     return meeting
 
 
@@ -202,31 +227,59 @@ def _process_pipeline(meeting_id: int) -> None:
     logger = logging.getLogger(__name__)
 
     db = SessionLocal()
+    stage = "transcribing"
     try:
         meeting = db.query(Meeting).filter(Meeting.id == meeting_id).first()
         if not meeting or not meeting.audio_path:
             return
 
-        # Step 1: Transcribe
-        meeting.status = "transcribing"
-        db.commit()
+        # Reuse a saved transcript when retrying task extraction after a provider error.
+        if not meeting.transcript or not meeting.transcript.strip():
+            meeting.status = "transcribing"
+            db.commit()
 
-        transcription_result = transcribe_audio(meeting.audio_path)
-        meeting.transcript = transcription_result["text"]
-        db.commit()
+            transcription_result = transcribe_audio(
+                meeting.audio_path,
+                model_size=None,
+            )
+            if not transcription_result["text"].strip():
+                raise RuntimeError(
+                    "Transcription provider returned an empty transcript."
+                )
+            meeting.transcript = transcription_result["text"]
+            db.commit()
 
         # Step 2: Extract tasks via LLM
+        stage = "extracting"
         meeting.status = "extracting"
         db.commit()
 
         extraction = extract_tasks(meeting.transcript)
         meeting.summary = extraction.summary
+        meeting.key_points = extraction.key_points
+        meeting.decisions = extraction.decisions
 
         # Match assigner/assignee names to existing users if possible
         all_users = db.query(User).all()
         name_to_user = {u.name.lower(): u for u in all_users}
+        db.query(Task).filter(
+            Task.meeting_id == meeting.id,
+            Task.status == "extracted",
+        ).delete(synchronize_session=False)
+        db.flush()
+        existing_task_keys = {
+            _task_deduplication_key(task.description, task.evidence_quote)
+            for task in db.query(Task).filter(Task.meeting_id == meeting.id).all()
+        }
 
         for item in extraction.tasks:
+            deduplication_key = _task_deduplication_key(
+                item.description, item.evidence_quote
+            )
+            if deduplication_key in existing_task_keys:
+                continue
+            existing_task_keys.add(deduplication_key)
+
             assignee_user = None
             if item.assignee:
                 assignee_user = name_to_user.get(item.assignee.lower())
@@ -246,6 +299,7 @@ def _process_pipeline(meeting_id: int) -> None:
                 assignee_name=item.assignee,
                 evidence_quote=item.evidence_quote,
                 evidence_timestamp=item.evidence_timestamp,
+                deadline_suggestion=item.deadline_suggestion,
                 confidence=item.confidence,
                 needs_review=needs_review,
                 status="extracted",
@@ -253,12 +307,36 @@ def _process_pipeline(meeting_id: int) -> None:
             db.add(task)
 
         meeting.status = "completed"
+        meeting.processing_error = None
         db.commit()
     except Exception as exc:
-        logger.exception(f"Error in meeting pipeline for meeting {meeting_id}: {exc}")
+        root_cause = exc
+        while root_cause.__cause__ is not None:
+            root_cause = root_cause.__cause__
+        logger.error(
+            "Meeting pipeline failed meeting_id=%s stage=%s error=%s cause=%s provider_status=%s",
+            meeting_id,
+            stage,
+            type(exc).__name__,
+            type(root_cause).__name__,
+            provider_error_status(root_cause),
+        )
+        db.rollback()
         meeting = db.query(Meeting).filter(Meeting.id == meeting_id).first()
         if meeting:
             meeting.status = "failed"
+            if isinstance(exc, MeetingAnalysisError):
+                meeting.processing_error = str(exc)
+            elif stage == "extracting":
+                meeting.processing_error = (
+                    "Meeting analysis failed. The saved transcript is available "
+                    "for another analysis attempt."
+                )
+            else:
+                meeting.processing_error = (
+                    "Audio transcription failed. The uploaded recording is retained "
+                    "for another processing attempt."
+                )
             db.commit()
     finally:
         db.close()
@@ -268,6 +346,7 @@ def _process_pipeline(meeting_id: int) -> None:
 def process_meeting(
     meeting_id: int,
     background_tasks: BackgroundTasks,
+    force: bool = False,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> Meeting:
@@ -283,10 +362,18 @@ def process_meeting(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Meeting has no audio uploaded",
         )
+    if meeting.status == "completed" and not force:
+        return meeting
+    if meeting.status in {"processing", "transcribing", "extracting"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Meeting processing is already in progress",
+        )
 
     # Run processing pipeline
-    background_tasks.add_task(_process_pipeline, meeting_id=meeting.id)
     meeting.status = "processing"
+    meeting.processing_error = None
     db.commit()
     db.refresh(meeting)
+    background_tasks.add_task(_process_pipeline, meeting_id=meeting.id)
     return meeting

@@ -18,6 +18,7 @@ export interface Task {
   status: "extracted" | "confirmed" | "accepted" | "in_progress" | "blocked" | "in_review" | "done";
   evidence_quote?: string | null;
   evidence_timestamp?: string | null;
+  deadline_suggestion?: string | null;
   confidence: number;
   needs_review: boolean;
   deadline?: string | null;
@@ -48,6 +49,9 @@ export interface Meeting {
   audio_path?: string | null;
   transcript?: string | null;
   summary?: string | null;
+  key_points?: string[];
+  decisions?: string[];
+  processing_error?: string | null;
   task_count?: number;
   needs_review_count?: number;
   tasks?: Task[];
@@ -152,8 +156,9 @@ export const api = {
     return response.json();
   },
 
-  async processMeeting(id: number): Promise<Meeting> {
-    return request<Meeting>(`/meetings/${id}/process`, { method: "POST" });
+  async processMeeting(id: number, force = false): Promise<Meeting> {
+    const query = force ? "?force=true" : "";
+    return request<Meeting>(`/meetings/${id}/process${query}`, { method: "POST" });
   },
 
   // Tasks

@@ -2,13 +2,14 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import hash_password
-from app.database import Base, SessionLocal, engine
+from app.database import Base, SessionLocal, apply_additive_schema_migrations, engine
 from app.dependencies import get_current_user
 from app.models import User
 from app.routers import auth, meetings, tasks, users
 
 # Initialize database tables on startup
 Base.metadata.create_all(bind=engine)
+apply_additive_schema_migrations(engine)
 
 with SessionLocal() as db:
     admin = db.query(User).filter(User.email == "admin").first()

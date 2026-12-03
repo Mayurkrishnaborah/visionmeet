@@ -40,22 +40,28 @@ export default function MeetingDetailPage() {
   const [savingTask, setSavingTask] = useState(false);
 
   useEffect(() => {
-    // Check if token was passed from extension in query string
-    if (typeof window !== "undefined") {
-      const urlParams = new URLSearchParams(window.location.search);
-      const tokenFromQuery = urlParams.get("token");
-      if (tokenFromQuery) {
-        localStorage.setItem("vm_token", tokenFromQuery);
-        api.getCurrentUser().then((u) => {
-          localStorage.setItem("vm_user", JSON.stringify(u));
-        }).catch(() => {});
+    const initializePage = async () => {
+      if (typeof window !== "undefined") {
+        const urlParams = new URLSearchParams(window.location.search);
+        const tokenFromQuery = urlParams.get("token");
+        if (tokenFromQuery) {
+          localStorage.setItem("vm_token", tokenFromQuery);
+          try {
+            const user = await api.getCurrentUser();
+            localStorage.setItem("vm_user", JSON.stringify(user));
+          } catch (error) {
+            console.error("Could not verify extension session", error);
+          }
+        }
       }
-    }
 
-    if (meetingId) {
-      loadMeeting();
-      loadUsers();
-    }
+      if (meetingId) {
+        loadMeeting();
+        loadUsers();
+      }
+    };
+
+    void initializePage();
   }, [meetingId]);
 
   const loadMeeting = async () => {
@@ -69,6 +75,27 @@ export default function MeetingDetailPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!meeting || !["processing", "transcribing", "extracting"].includes(meeting.status)) {
+      return;
+    }
+
+    let active = true;
+    const pollMeeting = async () => {
+      try {
+        const data = await api.getMeeting(meetingId);
+        if (active) setMeeting(data);
+      } catch (err) {
+        console.error(err);
+      }
+    };
+    const interval = setInterval(pollMeeting, 3000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [meetingId, meeting?.status]);
 
   const loadUsers = async () => {
     try {
@@ -91,14 +118,11 @@ export default function MeetingDetailPage() {
   const handleProcessMeeting = async () => {
     setProcessing(true);
     try {
-      await api.processMeeting(meetingId);
-      // Poll or reload
-      setTimeout(() => {
-        loadMeeting();
-        setProcessing(false);
-      }, 2000);
+      await api.processMeeting(meetingId, true);
+      await loadMeeting();
     } catch (err: any) {
       alert(err.message || "Failed to trigger processing");
+    } finally {
       setProcessing(false);
     }
   };
@@ -295,6 +319,11 @@ export default function MeetingDetailPage() {
             </label>
           </div>
         )}
+        {meeting.processing_error && (
+          <div className="mt-4 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-900 dark:text-amber-200">
+            {meeting.processing_error}
+          </div>
+        )}
       </div>
 
       {/* Tabs */}
@@ -350,7 +379,7 @@ export default function MeetingDetailPage() {
                 No tasks extracted yet
               </p>
               <p className="text-xs text-slateText-lightSec dark:text-slateText-darkSec mt-1">
-                Click &quot;Re-analyze meeting&quot; above to run speech transcription and task extraction.
+                Click &quot;Re-analyze meeting&quot; to reuse the saved transcript or transcribe the recording if needed.
               </p>
             </div>
           ) : (
@@ -399,6 +428,11 @@ export default function MeetingDetailPage() {
                         </span>
                       )}
                     </div>
+                    {task.deadline_suggestion && (
+                      <p className="text-xs text-slateText-lightSec dark:text-slateText-darkSec">
+                        Deadline mentioned: {task.deadline_suggestion}
+                      </p>
+                    )}
 
                     {/* Evidence quote */}
                     {task.evidence_quote && (
@@ -446,6 +480,38 @@ export default function MeetingDetailPage() {
           <p className="text-xs text-slateText-lightSec dark:text-slateText-darkSec leading-relaxed whitespace-pre-wrap">
             {meeting.summary || "No summary generated for this meeting."}
           </p>
+          <section>
+            <h3 className="text-xs font-semibold text-slateText-light dark:text-slateText-dark mb-2">
+              Key discussion points
+            </h3>
+            {meeting.key_points?.length ? (
+              <ul className="list-disc pl-5 space-y-1 text-xs text-slateText-lightSec dark:text-slateText-darkSec">
+                {meeting.key_points.map((point, index) => (
+                  <li key={`${index}-${point}`}>{point}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-slateText-lightSec dark:text-slateText-darkSec">
+                No key points were extracted.
+              </p>
+            )}
+          </section>
+          <section>
+            <h3 className="text-xs font-semibold text-slateText-light dark:text-slateText-dark mb-2">
+              Decisions
+            </h3>
+            {meeting.decisions?.length ? (
+              <ul className="list-disc pl-5 space-y-1 text-xs text-slateText-lightSec dark:text-slateText-darkSec">
+                {meeting.decisions.map((decision, index) => (
+                  <li key={`${index}-${decision}`}>{decision}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-slateText-lightSec dark:text-slateText-darkSec">
+                No decisions were extracted.
+              </p>
+            )}
+          </section>
         </div>
       )}
 

@@ -112,6 +112,7 @@ def create_task_for_meeting(
         assignee_name=payload.assignee_name,
         evidence_quote=payload.evidence_quote,
         evidence_timestamp=payload.evidence_timestamp,
+        deadline_suggestion=payload.deadline_suggestion,
         confidence=payload.confidence,
         needs_review=payload.needs_review,
         deadline=payload.deadline,

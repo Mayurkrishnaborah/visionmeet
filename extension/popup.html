@@ -33,10 +33,17 @@
 
     <!-- State 2: Ready -->
     <section id="state-ready" class="state-view hidden">
+      <div id="recording-error" class="error-banner hidden"></div>
+      <button id="btn-retry-upload" class="secondary-button hidden">Retry saved recording</button>
       <div class="meeting-meta">
         <label for="meeting-title" class="input-label">Meeting title</label>
         <input type="text" id="meeting-title" class="text-input" placeholder="E.g. Weekly team sync">
       </div>
+
+      <label class="checkbox-label">
+        <input type="checkbox" id="include-microphone">
+        <span>Include my microphone audio (not captured otherwise).</span>
+      </label>
 
       <div class="consent-group">
         <label class="checkbox-label">
@@ -52,7 +59,7 @@
     <section id="state-recording" class="state-view hidden">
       <div class="recording-indicator-bar">
         <span class="recording-pulse"></span>
-        <span class="recording-status">Recording tab audio</span>
+        <span class="recording-status" id="recording-status">Recording tab audio</span>
       </div>
 
       <div class="timer-display" id="timer-display">00:00:00</div>
@@ -66,11 +73,12 @@
     <section id="state-done" class="state-view hidden">
       <div class="success-box">
         <div class="success-icon">&#10003;</div>
-        <h2 class="state-title">Recording finished</h2>
-        <p class="state-desc">Audio uploaded. Task extraction is running.</p>
+        <h2 class="state-title" id="processing-title">Audio uploaded</h2>
+        <p class="state-desc" id="processing-summary">Transcription and task extraction are running.</p>
       </div>
 
       <button id="btn-open-web" class="primary-button">Open meeting in web app</button>
+      <button id="btn-retry-processing" class="secondary-button hidden">Retry processing</button>
       <button id="btn-reset" class="secondary-button">Record another meeting</button>
     </section>
   </main>

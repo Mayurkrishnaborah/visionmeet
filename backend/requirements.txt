@@ -7,7 +7,7 @@ python-jose[cryptography]
 passlib[bcrypt]
 python-multipart
 python-dotenv
-google-generativeai
+google-genai
 faster-whisper
 pytest
 httpx

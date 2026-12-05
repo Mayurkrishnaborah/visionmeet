@@ -11,6 +11,25 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'visionmeet.db').as_posix()}"
     upload_dir: str = str((BACKEND_DIR / "uploads").resolve())
     gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_transcription_model: str = "gemini-3.5-transcribe"
+    gemini_request_timeout_seconds: int = 120
+    gemini_retry_attempts: int = 5
+    transcription_provider: str = "gemini"
+    transcription_fallback_provider: str = "faster-whisper"
+    faster_whisper_model: str = "base"
+    faster_whisper_device: str = "cpu"
+    faster_whisper_compute_type: str = "int8"
+    max_audio_upload_bytes: int = 104857600
+    provider_retry_base_delay_seconds: float = 1.0
+    analysis_primary_provider: str = "gemini"
+    analysis_fallback_provider: str = "ollama"
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen2.5:3b"
+    ollama_timeout_seconds: int = 600
+    ollama_retry_attempts: int = 2
+    ollama_num_ctx: int = 8192
+    ollama_max_transcript_chars: int = 12000
     access_token_expire_minutes: int = 1440
     algorithm: str = "HS256"
 

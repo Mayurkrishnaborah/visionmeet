@@ -1,7 +1,14 @@
 import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -92,6 +99,7 @@ class TaskCreate(BaseModel):
     assignee_name: Optional[str] = None
     evidence_quote: Optional[str] = None
     evidence_timestamp: Optional[str] = None
+    deadline_suggestion: Optional[str] = None
     confidence: float = 1.0
     needs_review: bool = False
     deadline: Optional[datetime.datetime] = None
@@ -106,6 +114,7 @@ class TaskUpdate(BaseModel):
     assigner_name: Optional[str] = None
     evidence_quote: Optional[str] = None
     evidence_timestamp: Optional[str] = None
+    deadline_suggestion: Optional[str] = None
     needs_review: Optional[bool] = None
     deadline: Optional[datetime.datetime] = None
 
@@ -121,6 +130,7 @@ class TaskResponse(BaseModel):
     status: str
     evidence_quote: Optional[str] = None
     evidence_timestamp: Optional[str] = None
+    deadline_suggestion: Optional[str] = None
     confidence: float
     needs_review: bool
     deadline: Optional[datetime.datetime] = None
@@ -149,6 +159,8 @@ class MeetingUpdate(BaseModel):
     title: Optional[str] = None
     platform: Optional[str] = None
     summary: Optional[str] = None
+    key_points: Optional[List[str]] = None
+    decisions: Optional[List[str]] = None
     transcript: Optional[str] = None
     status: Optional[str] = None
 
@@ -180,10 +192,18 @@ class MeetingDetailResponse(BaseModel):
     audio_path: Optional[str] = None
     transcript: Optional[str] = None
     summary: Optional[str] = None
+    key_points: List[str] = Field(default_factory=list)
+    decisions: List[str] = Field(default_factory=list)
+    processing_error: Optional[str] = None
     creator: Optional[UserSimple] = None
     tasks: List[TaskResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("key_points", "decisions", mode="before")
+    @classmethod
+    def default_missing_analysis_lists(cls, value):
+        return value or []
 
 
 # ---------------------------------------------------------------------------
@@ -218,6 +238,9 @@ class ExtractionResult(BaseModel):
     """Container for LLM extraction response."""
 
     summary: str = Field(description="Concise summary of the meeting")
+    key_points: List[str] = Field(
+        default_factory=list, description="Important discussion points"
+    )
     decisions: List[str] = Field(
         default_factory=list, description="Key decisions made in the meeting"
     )
